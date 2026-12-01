@@ -432,3 +432,63 @@ schema. Before pushing, run:
 ```sh
 npm test
 ```
+
+## Dependency advisory issues
+
+`.github/actions/advisory-issues` turns a full dependency audit's report into
+GitHub issues. When pull requests and the merge queue fail only on advisories
+a change introduces, an advisory newly published against an unchanged
+dependency no longer fails any check. A scheduled audit that calls this
+action surfaces it instead.
+
+- The audit writes a JSON array of the advisories that fail it, leaving out
+  the ones the repository approves. Each entry needs a string `key`, `id`, and
+  `package`, and may carry `aliases` and `versions` (lists of strings) and
+  `severity`, `title`, and `url`. The key names the advisory across runs, such
+  as `GHSA-ghv9-86vm-4v8m in cross-spawn`, so it leaves the version out; it
+  may not contain a line break or `--`. Entries sharing a key become one issue.
+- The action opens one issue, labelled `dependency-advisory`, for each key
+  without an open issue. It comments on and closes each open issue whose key
+  the report no longer lists. Issues it did not open have no key marker, so it
+  leaves them alone.
+- A missing or malformed report fails the step before any issue changes, so
+  an audit that crashed never closes issues. Write the report only once the
+  audit has finished, and let an audit that found advisories still reach this
+  step.
+- To post the issues to Slack, subscribe a channel with the
+  [GitHub app for Slack](https://github.com/integrations/slack):
+  `/github subscribe <owner>/<repo> issues +label:"dependency-advisory"`.
+  Then run `/github unsubscribe <owner>/<repo> pulls commits releases deployments`,
+  since commits, releases, and deployments ignore the label filter. The channel
+  gets a message when an issue opens or closes.
+
+A caller's scheduled workflow, with the audit command replaced by the
+repository's own:
+
+```yaml
+name: Dependency advisories
+
+on:
+  schedule:
+    - cron: '0 13 * * 1-5'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The audit exits nonzero when it finds advisories; the report decides.
+      - run: AUDIT_REPORT="$RUNNER_TEMP/advisories.json" <audit command> || true
+      - uses: Kong/volcano-actions/.github/actions/advisory-issues@<commit on main>
+        with:
+          report: ${{ runner.temp }}/advisories.json
+```
