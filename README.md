@@ -448,8 +448,9 @@ attention.
   manifests share the issue, which lists each one with its affected range and
   fixed version.
 - The action opens an issue, labelled `volcano-dependency-advisory`, for each
-  advisory without one. It keeps open issues' bodies current, which sends no
-  notification. When no alert for an advisory is open any more, because each
+  advisory without one. It keeps open issues' titles and bodies current as the
+  severity or the alerts change. When no alert for an advisory is open any
+  more, because each
   was fixed or dismissed, it comments on the issue and closes it. Issues it did
   not open have no key marker, so it leaves them alone.
 - It creates the label when missing. If the alerts cannot be listed, such as
@@ -467,8 +468,11 @@ gh api -X PUT repos/<owner>/<repo>/automated-security-fixes
 ```
 
 Then run the action on a schedule in a job whose `GITHUB_TOKEN` can read the
-alerts and write issues. Keep one run at a time, so two runs never open the
-same issue:
+alerts and write issues. On github.com, the `vulnerability-alerts: read`
+permission lets `GITHUB_TOKEN` list Dependabot alerts; elsewhere, pass a GitHub
+App or fine-grained token with Dependabot alerts read and issues write through
+the `token` input. Keep one run at a time, so two runs never open the same
+issue:
 
 ```yaml
 name: Dependency advisories

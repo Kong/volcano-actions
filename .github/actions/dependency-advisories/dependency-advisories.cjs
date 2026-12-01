@@ -9,6 +9,10 @@ const markerSuffix = ' -->';
 const labelColor = 'b60205';
 const labelDescription = 'An open Dependabot alert; closes when every alert for it is fixed or dismissed';
 
+// Writes that create something run once: a retry after a lost response would
+// create it twice. The next scheduled run makes up for a failed one.
+const once = { request: { retries: 0 } };
+
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 
 // One advisory in one package. Alerts for the same advisory in several
@@ -142,7 +146,8 @@ const openAlerts = async (github, context) => {
   } catch (error) {
     throw new Error(
       `Cannot list Dependabot alerts (HTTP ${error.status ?? 'error'}): ${error.message}. ` +
-        'Enable Dependabot alerts on the repository and give the job `vulnerability-alerts: read`.',
+        'Enable Dependabot alerts on the repository and give the job `vulnerability-alerts: read`, ' +
+        'or pass a token that can read Dependabot alerts through the `token` input.',
       { cause: error },
     );
   }
@@ -180,6 +185,7 @@ const ensureLabel = async (github, context, label) => {
       name: label,
       color: labelColor,
       description: labelDescription,
+      ...once,
     });
   }
 };
@@ -190,6 +196,7 @@ const openIssue = async (github, context, { found, label }) => {
     title: issueTitle(found),
     body: issueBody(found),
     labels: [label],
+    ...once,
   });
   if (!(data.labels ?? []).some((applied) => (typeof applied === 'string' ? applied : applied.name) === label)) {
     throw new Error(`Issue #${data.number} was opened without the ${label} label.`);
@@ -197,12 +204,13 @@ const openIssue = async (github, context, { found, label }) => {
   return data;
 };
 
-// Keeps the body current as alerts in other manifests open or close; GitHub
-// sends no Slack message for an edit.
+// Keeps the title and body current as the severity changes or alerts in other
+// manifests open or close.
 const refreshIssues = async (github, context, { found, issues }) => {
+  const title = issueTitle(found);
   const body = issueBody(found);
-  for (const issue of issues.filter((open) => open.body !== body)) {
-    await github.rest.issues.update({ ...context.repo, issue_number: issue.number, body });
+  for (const issue of issues.filter((open) => open.title !== title || open.body !== body)) {
+    await github.rest.issues.update({ ...context.repo, issue_number: issue.number, title, body });
   }
 };
 
@@ -211,6 +219,7 @@ const closeIssue = async (github, context, issue) => {
     ...context.repo,
     issue_number: issue.number,
     body: 'Dependabot has no open alert for this advisory any more: each one was fixed or dismissed. Closing.',
+    ...once,
   });
   await github.rest.issues.update({
     ...context.repo,

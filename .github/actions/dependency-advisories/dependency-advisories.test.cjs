@@ -135,8 +135,8 @@ test('keeps advisories apart by package and ecosystem', async (t) => {
   );
 });
 
-test('leaves a current issue alone and refreshes a stale body without notifying', async (t) => {
-  const current = issueBody({
+test('leaves a current issue alone and refreshes a stale title or body', async (t) => {
+  const found = {
     key: spawnKey,
     id: 'GHSA-ghv9-86vm-4v8m',
     summary: 'Command injection | in spawn',
@@ -145,15 +145,32 @@ test('leaves a current issue alone and refreshes a stale body without notifying'
     name: 'cross-spawn',
     aliases: ['CVE-2026-1234'],
     alerts: [alert(3)],
-  });
-  const unchanged = await run(t, { alerts: [alert(3)], issues: [issue(5, spawnKey, { body: current })] });
+  };
+  const current = { title: issueTitle(found), body: issueBody(found) };
+  const unchanged = await run(t, { alerts: [alert(3)], issues: [issue(5, spawnKey, current)] });
   assert.deepEqual(unchanged.calls, []);
-  const stale = await run(t, { alerts: [alert(3)], issues: [issue(5, spawnKey)] });
+  const staleBody = await run(t, { alerts: [alert(3)], issues: [issue(5, spawnKey, { title: current.title })] });
   assert.deepEqual(
-    stale.calls.map(([name, params]) => [name, params.issue_number, params.state]),
+    staleBody.calls.map(([name, params]) => [name, params.issue_number, params.state]),
     [['update', 5, undefined]],
   );
-  assert.equal(stale.calls[0][1].body, current);
+  assert.equal(staleBody.calls[0][1].body, current.body);
+  const critical = alert(3, { security_advisory: { severity: 'critical' } });
+  const staleTitle = await run(t, { alerts: [critical], issues: [issue(5, spawnKey, current)] });
+  assert.equal(staleTitle.calls[0][1].title, 'Critical: GHSA-ghv9-86vm-4v8m in cross-spawn (npm)');
+});
+
+test('writes that create something are never retried', async (t) => {
+  const { calls } = await run(t, {
+    alerts: [alert(3)],
+    issues: [issue(5, 'GHSA-gone in npm/left-pad')],
+    labelExists: false,
+  });
+  const creates = calls.filter(([name]) => ['createLabel', 'create', 'comment'].includes(name));
+  assert.equal(creates.length, 3);
+  for (const [, params] of creates) {
+    assert.deepEqual(params.request, { retries: 0 });
+  }
 });
 
 test('comments on and closes every issue of an advisory with no open alert', async (t) => {
