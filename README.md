@@ -433,37 +433,42 @@ schema. Before pushing, run:
 npm test
 ```
 
-## Dependency advisory issues
+## Dependency advisories
 
-`.github/actions/advisory-issues` turns a full dependency audit's report into
-GitHub issues. When pull requests and the merge queue fail only on advisories
-a change introduces, an advisory newly published against an unchanged
-dependency no longer fails any check. A scheduled audit that calls this
-action surfaces it instead.
+`.github/actions/dependency-advisories` turns a repository's open Dependabot
+alerts into GitHub issues that a Slack channel can follow. Dependabot alerts on
+every advisory GitHub has reviewed for a dependency in the repository's
+dependency graph, in any ecosystem it supports. Its fix pull requests carry the
+same labels as routine version updates, and an advisory with no fixed version
+gets no pull request at all, so the issues are the signal that something needs
+attention.
 
-- The audit writes a JSON array of the advisories that fail it, leaving out
-  the ones the repository approves. Each entry needs a string `key`, `id`, and
-  `package`, and may carry `aliases` and `versions` (lists of strings) and
-  `severity`, `title`, and `url`. The key names the advisory across runs, such
-  as `GHSA-ghv9-86vm-4v8m in cross-spawn`, so it leaves the version out; it
-  may not contain a line break or `--`. Entries sharing a key become one issue.
-- The action opens one issue, labelled `dependency-advisory`, for each key
-  without an open issue. It comments on and closes each open issue whose key
-  the report no longer lists. Issues it did not open have no key marker, so it
-  leaves them alone.
-- A missing or malformed report fails the step before any issue changes, so
-  an audit that crashed never closes issues. Write the report only once the
-  audit has finished, and let an audit that found advisories still reach this
-  step.
-- To post the issues to Slack, subscribe a channel with the
-  [GitHub app for Slack](https://github.com/integrations/slack):
-  `/github subscribe <owner>/<repo> issues +label:"dependency-advisory"`.
-  Then run `/github unsubscribe <owner>/<repo> pulls commits releases deployments`,
-  since commits, releases, and deployments ignore the label filter. The channel
-  gets a message when an issue opens or closes.
+- Each issue covers one advisory in one package, keyed by its GHSA ID, the
+  package's ecosystem, and its name. Alerts for that advisory in several
+  manifests share the issue, which lists each one with its affected range and
+  fixed version.
+- The action opens an issue, labelled `volcano-dependency-advisory`, for each
+  advisory without one. It keeps open issues' bodies current, which sends no
+  notification. When no alert for an advisory is open any more, because each
+  was fixed or dismissed, it comments on the issue and closes it. Issues it did
+  not open have no key marker, so it leaves them alone.
+- It creates the label when missing. If the alerts cannot be listed, such as
+  when Dependabot alerts are off or the token lacks access, the step fails
+  before any issue changes.
+- To dismiss an advisory the repository accepts, dismiss its Dependabot alerts
+  with a reason; the issue then closes.
 
-A caller's scheduled workflow, with the audit command replaced by the
-repository's own:
+To use it, enable Dependabot alerts on the repository (and, for fix pull
+requests, Dependabot security updates):
+
+```sh
+gh api -X PUT repos/<owner>/<repo>/vulnerability-alerts
+gh api -X PUT repos/<owner>/<repo>/automated-security-fixes
+```
+
+Then run the action on a schedule in a job whose `GITHUB_TOKEN` can read the
+alerts and write issues. Keep one run at a time, so two runs never open the
+same issue:
 
 ```yaml
 name: Dependency advisories
@@ -478,17 +483,20 @@ permissions: {}
 jobs:
   advisories:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    concurrency:
+      group: dependency-advisories
+      cancel-in-progress: false
     permissions:
-      contents: read
       issues: write
+      vulnerability-alerts: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The audit exits nonzero when it finds advisories; the report decides.
-      - run: AUDIT_REPORT="$RUNNER_TEMP/advisories.json" <audit command> || true
-      - uses: Kong/volcano-actions/.github/actions/advisory-issues@<commit on main>
-        with:
-          report: ${{ runner.temp }}/advisories.json
+      - uses: Kong/volcano-actions/.github/actions/dependency-advisories@<commit on main>
 ```
+
+A channel with the [GitHub app for Slack](https://github.com/integrations/slack)
+can follow every repository's issues with one subscription:
+`/github subscribe <owner> issues +label:"volcano-dependency-advisory"`. Then
+run `/github unsubscribe <owner> pulls commits releases deployments`, since
+commits, releases, and deployments ignore the label filter. The channel gets a
+message when an issue opens or closes.
