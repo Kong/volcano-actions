@@ -447,17 +447,24 @@ attention.
   package's ecosystem, and its name. Alerts for that advisory in several
   manifests share the issue, which lists each one with its affected range and
   fixed version.
-- The action opens an issue, labelled `volcano-dependency-advisory`, for each
-  advisory without one. It keeps open issues' titles and bodies current as the
-  severity or the alerts change. When no alert for an advisory is open any
-  more, because each
-  was fixed or dismissed, it comments on the issue and closes it. Issues it did
-  not open have no key marker, so it leaves them alone.
-- It creates the label when missing. If the alerts cannot be listed, such as
+- Only urgent advisories get an issue: those whose most severe open alert is
+  at `min-severity` or above, `high` by default. An advisory with no severity
+  never does. The action opens an issue, labelled `volcano-dependency-advisory`,
+  for each such advisory without one, and keeps open issues' titles and bodies
+  current as the severity or the alerts change.
+- Issues clean themselves up. When an advisory's alerts are all fixed or
+  dismissed, or its open alerts fall below `min-severity`, the action comments
+  with the reason, closes the issue, and then removes the label. Slack posts the
+  close, since the label is still on when it closes.
+- A person can close an issue while its advisory is still urgent, for example
+  after deciding to wait for a fix; the action opens no new issue for it. Once
+  the advisory stops qualifying, the action removes the label from that issue,
+  so if it comes back it gets a fresh one. To accept an advisory for good,
+  dismiss its Dependabot alerts with a reason instead.
+- Issues the action did not open have no key marker, so it leaves them alone.
+  It creates the label when missing. If the alerts cannot be listed, such as
   when Dependabot alerts are off or the token lacks access, the step fails
   before any issue changes.
-- To dismiss an advisory the repository accepts, dismiss its Dependabot alerts
-  with a reason; the issue then closes.
 
 To use it, enable Dependabot alerts on the repository (and, for fix pull
 requests, Dependabot security updates):
@@ -467,19 +474,20 @@ gh api -X PUT repos/<owner>/<repo>/vulnerability-alerts
 gh api -X PUT repos/<owner>/<repo>/automated-security-fixes
 ```
 
-Then run the action on a schedule in a job whose `GITHUB_TOKEN` can read the
+Then run the action daily in a job whose `GITHUB_TOKEN` can read the
 alerts and write issues. On github.com, the `vulnerability-alerts: read`
 permission lets `GITHUB_TOKEN` list Dependabot alerts; elsewhere, pass a GitHub
 App or fine-grained token with Dependabot alerts read and issues write through
-the `token` input. Keep one run at a time, so two runs never open the same
-issue:
+the `token` input. Each run both opens and cleans up issues, so cleanup
+happens on the next run after a fix. Keep one run at a time, so two runs never
+open the same issue:
 
 ```yaml
 name: Dependency advisories
 
 on:
   schedule:
-    - cron: '0 13 * * 1-5'
+    - cron: '0 13 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -496,6 +504,8 @@ jobs:
       vulnerability-alerts: read
     steps:
       - uses: Kong/volcano-actions/.github/actions/dependency-advisories@<commit on main>
+        with:
+          min-severity: high # the default; low, medium, high, or critical
 ```
 
 A channel with the [GitHub app for Slack](https://github.com/integrations/slack)

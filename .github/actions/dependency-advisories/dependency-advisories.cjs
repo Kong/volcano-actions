@@ -1,142 +1,37 @@
 'use strict';
 
-// Keeps one open issue per advisory that the repository's open Dependabot
-// alerts report, and closes the issues of advisories with no open alert left.
+// Keeps one open issue per advisory whose open Dependabot alerts reach the
+// minimum severity, and closes each issue once its advisory no longer does.
+
+const {
+  describe,
+  groupAlerts,
+  issueBody,
+  issueTitle,
+  markedKey,
+  meetsMinimum,
+  severities,
+  text,
+} = require('./advisory.cjs');
 
 const alertsRoute = 'GET /repos/{owner}/{repo}/dependabot/alerts';
-const markerPrefix = '<!-- dependency-advisory: ';
-const markerSuffix = ' -->';
 const labelColor = 'b60205';
-const labelDescription = 'An open Dependabot alert; closes when every alert for it is fixed or dismissed';
 
 // Writes that create something run once: a retry after a lost response would
 // create it twice. The next scheduled run makes up for a failed one.
 const once = { request: { retries: 0 } };
 
-const text = (value) => (typeof value === 'string' ? value.trim() : '');
-
-// One advisory in one package. Alerts for the same advisory in several
-// manifests share it, and so share one issue.
-const keyOf = (alert) => {
-  const advisory = alert.security_advisory ?? {};
-  const pkg = alert.dependency?.package ?? {};
-  const id = text(advisory.ghsa_id);
-  const name = text(pkg.name);
-  if (!id || !name) {
-    throw new Error(`Dependabot alert ${alert.number} has no advisory ID or package name.`);
+const readConfig = () => {
+  const label = text(process.env.LABEL);
+  const minimum = text(process.env.MIN_SEVERITY).toLowerCase();
+  if (!label) {
+    throw new Error('The label input is empty.');
   }
-  return `${id} in ${text(pkg.ecosystem) || 'unknown'}/${name}`;
+  if (!severities.includes(minimum)) {
+    throw new Error(`The min-severity input must be one of ${severities.join(', ')}.`);
+  }
+  return { label, minimum };
 };
-
-// The key sits inside an HTML comment, so it is percent-encoded and never
-// holds "--" or ">", which would end the comment early.
-const encodeKey = (key) => encodeURIComponent(key).replaceAll('--', '-%2D');
-
-const markerOf = (key) => `${markerPrefix}${encodeKey(key)}${markerSuffix}`;
-
-const markedKey = (body) => {
-  const value = body ?? '';
-  const start = value.lastIndexOf(markerPrefix);
-  if (start === -1) {
-    return null;
-  }
-  const end = value.indexOf(markerSuffix, start + markerPrefix.length);
-  if (end === -1) {
-    return null;
-  }
-  try {
-    return decodeURIComponent(value.slice(start + markerPrefix.length, end));
-  } catch {
-    return null;
-  }
-};
-
-const groupAlerts = (alerts) => {
-  const groups = new Map();
-  for (const alert of alerts) {
-    const key = keyOf(alert);
-    groups.set(key, [...(groups.get(key) ?? []), alert]);
-  }
-  for (const group of groups.values()) {
-    group.sort((left, right) => left.number - right.number);
-  }
-  return groups;
-};
-
-const cell = (value) =>
-  text(value)
-    .replaceAll('|', String.raw`\|`)
-    .replaceAll(/\s+/gu, ' ');
-const code = (value) => `\`${text(value).replaceAll('`', "'")}\``;
-const safeUrl = (url) => (/^https:\/\/\S+$/u.test(text(url)) ? text(url) : '');
-const link = (label, url) => (safeUrl(url) ? `[${label}](${safeUrl(url)})` : label);
-const distinct = (values) => [...new Set(values.map((value) => text(value)).filter(Boolean))];
-
-const severities = ['low', 'medium', 'high', 'critical'];
-const highest = (alerts) =>
-  alerts
-    .map((alert) => text(alert.security_advisory?.severity).toLowerCase())
-    .toSorted((left, right) => severities.indexOf(right) - severities.indexOf(left))[0] ?? '';
-
-const alertLine = (alert) => {
-  const dependency = alert.dependency ?? {};
-  const vulnerability = alert.security_vulnerability ?? {};
-  const fixed = text(vulnerability.first_patched_version?.identifier);
-  const parts = [
-    link(`Alert ${alert.number}`, alert.html_url),
-    code(dependency.manifest_path || 'unknown manifest'),
-    text(dependency.scope),
-    vulnerability.vulnerable_version_range ? `affected ${code(vulnerability.vulnerable_version_range)}` : '',
-    fixed ? `fixed in ${code(fixed)}` : 'no fixed version yet',
-  ].filter(Boolean);
-  return `- ${parts.join(', ')}`;
-};
-
-const describe = (key, alerts) => {
-  const [first] = alerts;
-  const advisory = first.security_advisory ?? {};
-  const pkg = first.dependency?.package ?? {};
-  const aliases = distinct((advisory.identifiers ?? []).map((identifier) => identifier.value)).filter(
-    (alias) => alias !== advisory.ghsa_id,
-  );
-  return {
-    key,
-    id: text(advisory.ghsa_id),
-    summary: text(advisory.summary),
-    severity: highest(alerts),
-    ecosystem: text(pkg.ecosystem),
-    name: text(pkg.name),
-    aliases,
-    alerts,
-  };
-};
-
-const capitalized = (value) => (value ? `${value[0].toUpperCase()}${value.slice(1)}` : '');
-
-const issueTitle = (found) =>
-  `${found.severity ? `${capitalized(found.severity)}: ` : ''}${found.id} in ${found.name} (${found.ecosystem})`;
-
-const issueBody = (found) =>
-  [
-    `Dependabot reports ${link(found.id, `https://github.com/advisories/${found.id}`)} in ${code(found.name)} (${cell(found.ecosystem)}).`,
-    '',
-    ...(found.summary ? [`> ${cell(found.summary)}`, ''] : []),
-    '| | |',
-    '| --- | --- |',
-    `| Severity | ${cell(found.severity) || 'unknown'} |`,
-    ...(found.aliases.length > 0
-      ? [`| Also known as | ${found.aliases.map((alias) => cell(alias)).join(', ')} |`]
-      : []),
-    '',
-    'Open alerts:',
-    '',
-    ...found.alerts.map((alert) => alertLine(alert)),
-    '',
-    'Merge the Dependabot fix PR if one opens, update the dependency yourself, or dismiss the alert with a reason. ' +
-      'This issue closes on its own once no alert for this advisory is open.',
-    '',
-    markerOf(found.key),
-  ].join('\n');
 
 // Listing alerts fails before any issue changes, so a token or settings
 // problem never closes issues.
@@ -153,11 +48,14 @@ const openAlerts = async (github, context) => {
   }
 };
 
-// Pull requests come back from the issues API too; only issues carry a marker.
-const openIssues = async (github, context, label) => {
+// Every labelled issue, open or closed, by key. Pull requests come back from
+// the issues API too; only issues carry a marker. A closed issue keeps the
+// label only when a person closed it, since the sync removes the label from
+// the issues it closes.
+const labelledIssues = async (github, context, label) => {
   const issues = await github.paginate(github.rest.issues.listForRepo, {
     ...context.repo,
-    state: 'open',
+    state: 'all',
     labels: label,
     per_page: 100,
   });
@@ -172,8 +70,8 @@ const openIssues = async (github, context, label) => {
 };
 
 // The label must exist before an issue carries it: GitHub drops labels it
-// cannot apply, and Slack filters on the label.
-const ensureLabel = async (github, context, label) => {
+// cannot apply, and Slack filters on it.
+const ensureLabel = async (github, context, { label, minimum }) => {
   try {
     await github.rest.issues.getLabel({ ...context.repo, name: label });
   } catch (error) {
@@ -184,11 +82,14 @@ const ensureLabel = async (github, context, label) => {
       ...context.repo,
       name: label,
       color: labelColor,
-      description: labelDescription,
+      description: `A Dependabot advisory at ${minimum} severity or above; closes once it is fixed, dismissed, or downgraded`,
       ...once,
     });
   }
 };
+
+const labelNames = (issue) =>
+  (issue.labels ?? []).map((applied) => (typeof applied === 'string' ? applied : applied.name));
 
 const openIssue = async (github, context, { found, label }) => {
   const { data } = await github.rest.issues.create({
@@ -198,27 +99,44 @@ const openIssue = async (github, context, { found, label }) => {
     labels: [label],
     ...once,
   });
-  if (!(data.labels ?? []).some((applied) => (typeof applied === 'string' ? applied : applied.name) === label)) {
+  if (!labelNames(data).includes(label)) {
     throw new Error(`Issue #${data.number} was opened without the ${label} label.`);
   }
   return data;
 };
 
 // Keeps the title and body current as the severity changes or alerts in other
-// manifests open or close.
-const refreshIssues = async (github, context, { found, issues }) => {
+// manifests open or close. GitHub sends no Slack message for an edit.
+const refreshIssue = async (github, context, { found, issue }) => {
   const title = issueTitle(found);
   const body = issueBody(found);
-  for (const issue of issues.filter((open) => open.title !== title || open.body !== body)) {
+  if (issue.title !== title || issue.body !== body) {
     await github.rest.issues.update({ ...context.repo, issue_number: issue.number, title, body });
   }
 };
 
-const closeIssue = async (github, context, issue) => {
+const removeLabel = async (github, context, { issue, label }) => {
+  try {
+    await github.rest.issues.removeLabel({ ...context.repo, issue_number: issue.number, name: label });
+  } catch (error) {
+    if (error.status !== 404) {
+      throw error;
+    }
+  }
+};
+
+const closingReason = (alerts, minimum) =>
+  alerts
+    ? `Its open Dependabot alerts are now below ${minimum} severity.`
+    : 'Dependabot has no open alert for this advisory any more: each one was fixed or dismissed.';
+
+// Closes with the label still on, so Slack posts the close, then removes it,
+// so the next run tells this close apart from one a person made.
+const closeIssue = async (github, context, { issue, reason, label }) => {
   await github.rest.issues.createComment({
     ...context.repo,
     issue_number: issue.number,
-    body: 'Dependabot has no open alert for this advisory any more: each one was fixed or dismissed. Closing.',
+    body: `${reason} Closing.`,
     ...once,
   });
   await github.rest.issues.update({
@@ -227,42 +145,56 @@ const closeIssue = async (github, context, issue) => {
     state: 'closed',
     state_reason: 'completed',
   });
+  await removeLabel(github, context, { issue, label });
+};
+
+const syncAdvisory = async (github, context, { key, alerts, issues, config, outcome }) => {
+  const found = alerts ? describe(key, alerts) : null;
+  const qualifies = found !== null && meetsMinimum(found, config.minimum);
+  const open = issues.filter((issue) => issue.state === 'open');
+  const closedByHand = issues.filter((issue) => issue.state !== 'open');
+  if (qualifies) {
+    for (const issue of open) {
+      await refreshIssue(github, context, { found, issue });
+    }
+    if (open.length === 0 && closedByHand.length === 0) {
+      outcome.opened.push(await openIssue(github, context, { found, label: config.label }));
+    }
+    return;
+  }
+  for (const issue of open) {
+    await closeIssue(github, context, { issue, reason: closingReason(alerts, config.minimum), label: config.label });
+    outcome.closed.push(issue);
+  }
+  for (const issue of closedByHand) {
+    await removeLabel(github, context, { issue, label: config.label });
+  }
 };
 
 const sync = async ({ github, context, core }) => {
-  const label = text(process.env.LABEL);
-  if (!label) {
-    throw new Error('The label input is empty.');
-  }
+  const config = readConfig();
   const advisories = groupAlerts(await openAlerts(github, context));
-  const existing = await openIssues(github, context, label);
-  if (advisories.size > 0) {
-    await ensureLabel(github, context, label);
+  const existing = await labelledIssues(github, context, config.label);
+  const qualifying = [...advisories].filter(([key, alerts]) => meetsMinimum(describe(key, alerts), config.minimum));
+  if (qualifying.some(([key]) => !existing.has(key))) {
+    await ensureLabel(github, context, config);
   }
-  const opened = [];
-  const closed = [];
-  for (const [key, alerts] of advisories) {
-    const found = describe(key, alerts);
-    const issues = existing.get(key);
-    if (issues) {
-      await refreshIssues(github, context, { found, issues });
-    } else {
-      opened.push(await openIssue(github, context, { found, label }));
-    }
-  }
-  for (const [key, issues] of existing) {
-    if (!advisories.has(key)) {
-      for (const issue of issues) {
-        await closeIssue(github, context, issue);
-        closed.push(issue);
-      }
-    }
+  const outcome = { opened: [], closed: [] };
+  for (const key of new Set([...advisories.keys(), ...existing.keys()])) {
+    await syncAdvisory(github, context, {
+      key,
+      alerts: advisories.get(key),
+      issues: existing.get(key) ?? [],
+      config,
+      outcome,
+    });
   }
   core.info(
-    `${advisories.size} advisories have open alerts; opened ${opened.length} issues and closed ${closed.length}.`,
+    `${qualifying.length} of ${advisories.size} advisories with open alerts are at ${config.minimum} severity or above; ` +
+      `opened ${outcome.opened.length} issues and closed ${outcome.closed.length}.`,
   );
-  core.setOutput('opened', opened.map((issue) => issue.number).join(' '));
-  core.setOutput('closed', closed.map((issue) => issue.number).join(' '));
+  core.setOutput('opened', outcome.opened.map((issue) => issue.number).join(' '));
+  core.setOutput('closed', outcome.closed.map((issue) => issue.number).join(' '));
 };
 
-module.exports = { issueBody, issueTitle, keyOf, markedKey, markerOf, sync };
+module.exports = { sync };

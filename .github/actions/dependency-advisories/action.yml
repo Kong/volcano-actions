@@ -1,12 +1,15 @@
 # Turns a repository's open Dependabot alerts into GitHub issues. The script
 # ships with this action, so callers load it from this repository.
 name: Dependency advisories
-description: Opens one labelled issue per advisory with an open Dependabot alert, and closes the issue once no alert for it is open.
+description: Opens one labelled issue per advisory whose open Dependabot alerts reach a minimum severity, and closes it once they are fixed, dismissed, or downgraded.
 
 inputs:
   label:
     description: The label that marks the issues, which a Slack channel can subscribe to. The action creates it when missing.
     default: volcano-dependency-advisory
+  min-severity:
+    description: The lowest severity that gets an issue, one of low, medium, high, or critical. An advisory with no severity never does.
+    default: high
   token:
     description: A token that reads Dependabot alerts and writes issues; a job's `GITHUB_TOKEN` needs `vulnerability-alerts read` and `issues write`.
     default: ${{ github.token }}
@@ -28,6 +31,7 @@ runs:
       env:
         DEPENDENCY_ADVISORIES_SCRIPT: ${{ github.action_path }}/dependency-advisories.cjs
         LABEL: ${{ inputs.label }}
+        MIN_SEVERITY: ${{ inputs.min-severity }}
       with:
         github-token: ${{ inputs.token }}
         retries: 3
