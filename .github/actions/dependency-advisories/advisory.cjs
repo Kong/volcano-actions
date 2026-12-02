@@ -118,7 +118,8 @@ const issueBody = (found) =>
   [
     `Dependabot reports ${link(found.id, `https://github.com/advisories/${found.id}`)} in ${code(found.name)} (${cell(found.ecosystem)}).`,
     '',
-    ...(found.summary ? [`> ${cell(found.summary)}`, ''] : []),
+    // A code span keeps names such as @scope/pkg from rendering as mentions.
+    ...(found.summary ? [`> ${code(found.summary.replaceAll(/\s+/gu, ' '))}`, ''] : []),
     '| | |',
     '| --- | --- |',
     `| Severity | ${cell(found.severity) || 'unknown'} |`,
@@ -131,7 +132,8 @@ const issueBody = (found) =>
     ...found.alerts.map((alert) => alertLine(alert)),
     '',
     'Merge the Dependabot fix PR if one opens, update the dependency yourself, or dismiss the alert with a reason. ' +
-      'This issue closes on its own once no alert for this advisory is open.',
+      'This issue closes on its own once every alert for this advisory is fixed or dismissed, ' +
+      'or its open alerts fall below the minimum severity.',
     '',
     markerOf(found.key),
   ].join('\n');

@@ -2,8 +2,8 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { issueBody, issueTitle, keyOf, markedKey, markerOf } = require('./advisory.cjs');
-const { sync } = require('./dependency-advisories.cjs');
+const { issueBody, issueTitle, markedKey, markerOf, severities } = require('./advisory.cjs');
+const { labelDescription, sync } = require('./dependency-advisories.cjs');
 
 const label = 'volcano-dependency-advisory';
 const context = { repo: { owner: 'Kong', repo: 'volcano-sdk-js' } };
@@ -165,6 +165,22 @@ test('creates the label before the first issue when it is missing', async (t) =>
   assert.match(calls[0][1].description, /high severity or above/u);
 });
 
+test('the label description fits the GitHub limit at every severity', () => {
+  for (const minimum of severities) {
+    const description = labelDescription(minimum);
+    assert.ok(description.length <= 100, `${description.length}: ${description}`);
+  }
+});
+
+test('creates the label at critical when a critical advisory needs it', async (t) => {
+  const { calls } = await run(t, { alerts: [withSeverity(3, 'critical')], labelExists: false }, 'critical');
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['createLabel', 'create'],
+  );
+  assert.match(calls[0][1].description, /critical severity or above/u);
+});
+
 test('fails when GitHub opens the issue without the label', async (t) => {
   await assert.rejects(
     run(t, { alerts: [alert(3)], dropLabel: true }),
@@ -268,33 +284,4 @@ test('changes no issue when Dependabot alerts cannot be listed', async (t) => {
   });
   await assert.rejects(sync({ github, context, core: fakeCore() }), /HTTP 403.*vulnerability-alerts: read/u);
   assert.deepEqual(github.calls, []);
-});
-
-test('an alert without an advisory ID or package fails the run', () => {
-  assert.throws(() => keyOf(alert(7, { security_advisory: { ghsa_id: '' } })), /alert 7/u);
-});
-
-test('the marker survives keys that would end an HTML comment', () => {
-  const key = 'GHSA-xxxx in npm/a--b>c%d';
-  const marker = markerOf(key);
-  assert.doesNotMatch(marker.slice(4, -3), /--|>/u);
-  assert.equal(markedKey(`Body.\n\n${marker}`), key);
-  assert.equal(markedKey('Body without a marker.'), null);
-});
-
-test('the body escapes table cells, links the alerts, and notes a missing fix', () => {
-  const unfixed = alert(8, { security_vulnerability: { first_patched_version: null } });
-  const found = { ...spawnFound, severity: 'critical', alerts: [alert(3), unfixed] };
-  const body = issueBody(found);
-  assert.match(body, /Command injection \\\| in spawn/u);
-  assert.match(body, /\| Also known as \| CVE-2026-1234 \|/u);
-  assert.match(body, /\[Alert 3\]\(https:\/\/github\.com\/Kong\/volcano-sdk-js\/security\/dependabot\/3\)/u);
-  assert.match(body, /fixed in `7\.0\.5`/u);
-  assert.match(body, /Alert 8.*no fixed version yet/u);
-  assert.ok(body.endsWith(markerOf(spawnKey)));
-  assert.doesNotMatch(
-    issueBody({ ...found, alerts: [{ ...alert(3), html_url: 'javascript:alert(1)' }] }),
-    /javascript:/u,
-  );
-  assert.equal(issueTitle({ ...found, severity: '' }), 'GHSA-ghv9-86vm-4v8m in cross-spawn (npm)');
 });

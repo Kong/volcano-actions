@@ -69,6 +69,10 @@ const labelledIssues = async (github, context, label) => {
   return byKey;
 };
 
+// GitHub rejects label descriptions over 100 characters.
+const labelDescription = (minimum) =>
+  `A Dependabot advisory at ${minimum} severity or above; closes when fixed, dismissed, or downgraded`;
+
 // The label must exist before an issue carries it: GitHub drops labels it
 // cannot apply, and Slack filters on it.
 const ensureLabel = async (github, context, { label, minimum }) => {
@@ -82,7 +86,7 @@ const ensureLabel = async (github, context, { label, minimum }) => {
       ...context.repo,
       name: label,
       color: labelColor,
-      description: `A Dependabot advisory at ${minimum} severity or above; closes once it is fixed, dismissed, or downgraded`,
+      description: labelDescription(minimum),
       ...once,
     });
   }
@@ -197,4 +201,4 @@ const sync = async ({ github, context, core }) => {
   core.setOutput('closed', outcome.closed.map((issue) => issue.number).join(' '));
 };
 
-module.exports = { sync };
+module.exports = { labelDescription, sync };
