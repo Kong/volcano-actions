@@ -151,6 +151,11 @@ jobs:
       review: ${{ steps.start.outputs.review }}
     steps:
       # This job has a write token. Never check out the PR.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - id: start
         uses: Kong/volcano-actions/.github/actions/ai-review@5d147443f51b7796515d068fa353fdaa71e4bb18
         with:
@@ -178,6 +183,11 @@ jobs:
       # leaves the head with no verdict that an approval or override could
       # clear. A missing credential fails at this step so the verdict can
       # publish an error if neither review completes.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - name: Require the credential
         env:
           KEY_SET: ${{ secrets.anthropic_api_key != '' }}
@@ -336,6 +346,11 @@ jobs:
     steps:
       # A failed or hung download must not stop publish, which would leave the
       # head pending; a missing output leaves only that review incomplete.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
@@ -364,6 +379,11 @@ jobs:
     steps:
       # Use the same trusted grouping rules as the verdict. This is the
       # action repository at the action pin, never the caller or the PR.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Kong/volcano-actions
@@ -463,6 +483,11 @@ jobs:
       pull-requests: write
     steps:
       # A reviewer without a usage file is reported with an unknown cost.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
@@ -492,6 +517,11 @@ jobs:
       statuses: write
     steps:
       # This job has a write token. Never check out the PR.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: Kong/volcano-actions/.github/actions/ai-review@5d147443f51b7796515d068fa353fdaa71e4bb18
         with:
           step: override
