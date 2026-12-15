@@ -41,6 +41,11 @@ jobs:
       statuses: write
     steps:
       # This job has a write token. Never check out the PR.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: Kong/volcano-actions/.github/actions/ai-review@5d147443f51b7796515d068fa353fdaa71e4bb18
         with:
           step: gate

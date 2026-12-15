@@ -23,6 +23,11 @@ jobs:
     steps:
       # A status that never posts holds the queue until its check timeout, so
       # each post is retried. Posting one again is harmless: the latest wins.
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - name: Pass the merge group
         env:
           GH_TOKEN: ${{ github.token }}
